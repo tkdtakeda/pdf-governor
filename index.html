@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="ja"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF Studio Pro</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700&family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600&family=DM+Mono:wght@400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ===================== TOOLBAR ===================== -->
+  <header id="toolbar">
+    <span class="logo">
+      <i class="fa-solid fa-layer-group"></i>PDF Studio
+    </span>
+
+    <div class="btn-pri btn" id="btn-add" style="cursor:pointer">
+      <i class="fa-solid fa-plus"></i>追加
+    </div>
+
+    <button class="btn btn-err" id="btn-clear-all" disabled title="読み込んだデータをすべて削除して初期化">
+      <i class="fa-solid fa-broom"></i>全クリア
+    </button>
+
+    <div class="tb-sep"></div>
+
+    <!-- 選択グループ（グレー系：状態操作） -->
+    <button class="btn btn-gh btn-icon" id="btn-sel-all" title="全選択 [Ctrl+A]"><i class="fa-solid fa-check-double"></i></button>
+    <button class="btn btn-gh btn-icon" id="btn-desel"   disabled title="選択解除 [Esc]"><i class="fa-solid fa-xmark"></i></button>
+    <button class="btn btn-gh btn-icon" id="btn-inv"     disabled title="選択反転"><i class="fa-solid fa-arrow-right-arrow-left"></i></button>
+
+    <div class="tb-sep"></div>
+
+    <!-- 履歴グループ（グレー系：履歴操作） -->
+    <button class="btn btn-gh btn-icon" id="btn-undo" disabled title="元に戻す [Ctrl+Z]"><i class="fa-solid fa-rotate-left"></i></button>
+    <button class="btn btn-gh btn-icon" id="btn-redo" disabled title="やり直し [Ctrl+Y]"><i class="fa-solid fa-rotate-right"></i></button>
+
+    <div class="tb-sep"></div>
+
+    <!-- 回転グループ（アンバー系：変形操作） -->
+    <button class="btn btn-warn btn-icon" id="btn-rl" disabled title="左に90度回転 [←]"><i class="fa-solid fa-rotate-left"></i></button>
+    <button class="btn btn-warn btn-icon" id="btn-rr" disabled title="右に90度回転 [→]"><i class="fa-solid fa-rotate-right"></i></button>
+
+    <div class="tb-sep"></div>
+
+    <!-- 削除（レッド系：破壊操作） -->
+    <button class="btn btn-err btn-icon" id="btn-del" disabled title="削除 [Del]"><i class="fa-solid fa-trash-can"></i></button>
+
+    <div class="tb-sep"></div>
+
+    <!-- OCR（パープル系：分析操作） -->
+    <button class="btn btn-ocr" id="btn-ocr" disabled title="選択ページのテキストを抽出 (テキスト層優先 / OCR)">
+      <i class="fa-solid fa-language"></i>OCR
+    </button>
+
+    <div class="tb-sep"></div>
+
+    <!-- エクスポート（グリーン系：最終出力） -->
+    <button class="btn btn-ok" id="btn-exp-sel" disabled title="選択ページをPDFで保存">
+      <i class="fa-solid fa-file-export"></i>選択
+    </button>
+    <button class="btn btn-ok" id="btn-exp-all" disabled title="全ページをPDFで保存">
+      <i class="fa-solid fa-download"></i>全て
+    </button>
+
+    <div class="tb-gap"></div>
+
+    <!-- Card size slider (thumbnail view only) -->
+    <div class="size-ctrl hidden" id="size-ctrl" title="カードサイズ [サムネイル表示のみ]">
+      <i class="fa-solid fa-compress" title="小さく"></i>
+      <input type="range" id="size-slider" min="120" max="300" value="148" step="8">
+      <i class="fa-solid fa-expand" title="大きく"></i>
+    </div>
+
+    <div class="tb-sep" id="size-sep"></div>
+
+    <div class="view-toggle">
+      <button class="vbtn on" id="vbtn-th" title="サムネイル表示 [T]">
+        <i class="fa-solid fa-grip"></i>
+      </button>
+      <button class="vbtn" id="vbtn-li" title="リスト表示 [L]">
+        <i class="fa-solid fa-list"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- ===================== SIDEBAR ==================== -->
+  <aside id="sidebar">
+    <div class="sb-hd">
+      <span class="sb-title"><i class="fa-solid fa-folder-open"></i>読み込みファイル</span>
+      <span class="sb-badge" id="sb-cnt">0件</span>
+    </div>
+    <div id="file-list">
+      <div class="sb-empty">
+        <i class="fa-regular fa-folder-open"></i>
+        <p>PDFや画像を追加すると<br>ここに一覧表示されます</p>
+      </div>
+    </div>
+    <div class="sb-drop" id="sb-drop">
+      <i class="fa-solid fa-cloud-arrow-up"></i>
+      <span>ドロップして追加</span>
+    </div>
+
+    <!-- メタデータ / 出力設定 -->
+    <div class="sb-hd" style="border-top: 1px solid var(--c-sb-bd);">
+      <span class="sb-title"><i class="fa-solid fa-sliders"></i>出力設定</span>
+    </div>
+    <div class="sb-settings">
+      <div class="fg">
+        <input type="text" id="meta-title" placeholder="タイトル (Title)">
+      </div>
+      <div class="fg">
+        <input type="text" id="meta-author" placeholder="作成者 (Author)">
+      </div>
+      <div class="fg">
+        <input type="text" id="meta-keywords" placeholder="キーワード (カンマ区切り)">
+      </div>
+      <div class="fg-toggle" title="※pdf-libは暗号化保存に未対応のため現在はモック動作となります">
+        <label class="tg-lbl">
+          <input type="checkbox" id="meta-encrypt" hidden>
+          <div class="tg-track"><div class="tg-thumb"></div></div>
+          <span><i class="fa-solid fa-lock"></i> パスワード保護設定</span>
+        </label>
+      </div>
+      <div class="fg hidden" id="pw-fields">
+        <input type="password" id="meta-pw" placeholder="閲覧パスワード">
+      </div>
+    </div>
+
+    <!-- ファイル最適化 (圧縮) -->
+    <div class="sb-hd" style="border-top: 1px solid var(--c-sb-bd);">
+      <span class="sb-title"><i class="fa-solid fa-compress"></i>ファイル最適化 (圧縮)</span>
+    </div>
+    <div class="sb-settings">
+      <div class="fg-toggle" title="各ページを画像化して圧縮します">
+        <label class="tg-lbl">
+          <input type="checkbox" id="meta-compress" hidden>
+          <div class="tg-track"><div class="tg-thumb"></div></div>
+          <span><i class="fa-solid fa-file-zipper"></i> 圧縮を有効にする</span>
+        </label>
+      </div>
+      <div class="fg hidden" id="compress-fields">
+        <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:11px; color:#dde6f0;">
+          <span>画質設定 (Quality)</span>
+          <span id="compress-val">0.6</span>
+        </div>
+        <input type="range" id="compress-slider" min="0.1" max="1.0" step="0.1" value="0.6" style="width:100%; accent-color:var(--c-acc); cursor:pointer;">
+        <p style="font-size:10.5px; color:#94a3b8; margin-top:6px; line-height:1.4;">
+          ※テキスト等も画像化されるため文字選択はできなくなりますが、容量を劇的に削減できます。
+        </p>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ===================== WORKSPACE ================= -->
+  <main id="workspace">
+    <!-- Drop zone (empty state) -->
+    <div id="drop-zone">
+      <div class="dz-box">
+        <i class="fa-regular fa-file-pdf"></i>
+        <h2>PDFや画像をドロップしてください</h2>
+        <p>複数ファイルの同時追加、JPG / PNG に対応しています</p>
+      </div>
+    </div>
+    <!-- Page container (filled state) -->
+    <div id="page-container" class="vt"></div>
+  </main>
+
+  <!-- ===================== STATUS BAR ================ -->
+  <footer id="statusbar">
+    <div class="st-l">
+      <span id="st-pages"><i class="fa-solid fa-file"></i>0 ページ</span>
+      <span id="st-files"><i class="fa-solid fa-folder"></i>0 ファイル</span>
+    </div>
+    <div id="st-prog">
+      <div class="prog-bar"><div class="prog-fill" id="prog-fill"></div></div>
+      <span id="prog-txt">処理中...</span>
+    </div>
+    <div class="st-r">
+      <span id="st-sel"><i class="fa-regular fa-square-check"></i>0 選択中</span>
+    </div>
+  </footer>
+
+</div><!-- #app -->
+
+<!-- ===================== VIEWER MODAL =============== -->
+<div id="viewer-overlay" class="hidden" role="dialog" aria-modal="true" aria-label="ページビューワー">
+  <div id="viewer-modal">
+    <div id="viewer-hd">
+      <div class="vhd-info">
+        <i class="fa-regular fa-file-pdf vhd-icon"></i>
+        <span id="vhd-pnum"></span>
+        <span class="vhd-sep"></span>
+        <span id="vhd-fname"></span>
+      </div>
+
+      <div class="vhd-actions">
+        <button class="vhd-btn info" id="vhd-props" title="文書プロパティ"><i class="fa-solid fa-circle-info"></i></button>
+        <button class="vhd-btn ocr"  id="vhd-ocr"   title="このページをOCR / テキスト抽出"><i class="fa-solid fa-language"></i></button>
+        <div class="vhd-divider"></div>
+        <button class="vhd-btn" id="vhd-rot-l" title="左回転"><i class="fa-solid fa-rotate-left"></i></button>
+        <button class="vhd-btn" id="vhd-rot-r" title="右回転"><i class="fa-solid fa-rotate-right"></i></button>
+        <div class="vhd-divider"></div>
+        <button class="vhd-btn close" id="vhd-close" title="閉じる [Esc]"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+    </div>
+    <div id="viewer-body">
+      <button class="vnav" id="vnav-prev" title="前のページ [←]" disabled>
+        <i class="fa-solid fa-chevron-left"></i>
+      </button>
+      <div id="viewer-canvas-wrap">
+        <!-- タブバー -->
+        <div id="viewer-tab-bar">
+          <button class="vtab active" id="vtab-render" title="ページ表示">
+            <i class="fa-solid fa-eye"></i><span>表示</span>
+          </button>
+          <button class="vtab" id="vtab-text" title="テキスト抽出・コピー">
+            <i class="fa-solid fa-font"></i><span>テキスト</span>
+          </button>
+        </div>
+
+        <!-- 表示パネル -->
+        <div id="viewer-render-panel">
+          <div id="viewer-page-wrap">
+            <canvas id="viewer-canvas"></canvas>
+          </div>
+          <div id="viewer-ld"><i class="fa-solid fa-spinner"></i><span>読み込み中...</span></div>
+        </div>
+
+        <!-- テキストパネル -->
+        <div id="viewer-text-panel" class="hidden">
+          <textarea id="viewer-text-area" spellcheck="false" readonly
+            placeholder="テキストを読み込んでいます..."></textarea>
+          <div id="viewer-text-actions">
+            <span id="viewer-text-src-badge" class="vt-src-badge"></span>
+            <div class="vta-btns">
+              <button class="btn btn-pri" id="viewer-text-copy-btn">
+                <i class="fa-solid fa-copy"></i>コピー
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <button class="vnav" id="vnav-next" title="次のページ [→]" disabled>
+        <i class="fa-solid fa-chevron-right"></i>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== OCR MODAL ================= -->
+<div id="ocr-overlay" class="hidden" role="dialog" aria-modal="true" aria-label="OCR抽出テキスト">
+  <div id="ocr-modal">
+
+    <!-- ヘッダー：タイトル / ページナビゲーション / 閉じる -->
+    <div class="ocr-hd">
+      <div class="ocr-title">
+        <i class="fa-solid fa-language"></i>テキスト抽出 / OCR
+      </div>
+      <div class="ocr-hd-nav">
+        <button class="ocr-nav-btn" id="ocr-nav-prev" disabled title="前のページ">
+          <i class="fa-solid fa-chevron-left"></i>
+        </button>
+        <span id="ocr-pager" class="ocr-pager">−</span>
+        <button class="ocr-nav-btn" id="ocr-nav-next" disabled title="次のページ">
+          <i class="fa-solid fa-chevron-right"></i>
+        </button>
+      </div>
+      <button class="vhd-btn close" id="ocr-close" title="閉じる [Esc]">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+
+    <!-- ボディ：左=プレビュー / 右=テキスト -->
+    <div class="ocr-body">
+
+      <!-- 左ペイン：ページプレビュー -->
+      <div class="ocr-prev-pane" id="ocr-prev-wrap">
+        <canvas id="ocr-prev-canvas" style="display:none;"></canvas>
+        <div id="ocr-prev-ld">
+          <i class="fa-solid fa-spinner"></i>
+          <span>読み込み中...</span>
+        </div>
+        <!-- ページソース種別バッジ -->
+        <div id="ocr-src-badge" class="ocr-src-badge hidden"></div>
+      </div>
+
+      <!-- 右ペイン：テキスト出力 -->
+      <div class="ocr-text-pane">
+        <!-- フォント設定バー -->
+        <div class="ocr-font-bar">
+          <i class="fa-solid fa-font" title="フォント"></i>
+          <select id="ocr-font-sel" title="表示フォントを選択">
+            <option value="'DM Sans',system-ui,sans-serif">DM Sans（デフォルト）</option>
+            <option value="'Noto Sans JP','Noto Sans',sans-serif">Noto Sans JP</option>
+            <option value="'Meiryo','メイリオ',sans-serif">メイリオ</option>
+            <option value="'MS PGothic','ＭＳ Ｐゴシック',sans-serif">MS Pゴシック</option>
+            <option value="'MS Gothic','ＭＳ ゴシック',monospace">MS ゴシック</option>
+            <option value="'Courier New',Courier,monospace">Courier New（等幅）</option>
+          </select>
+          <div class="ocr-font-size-ctrl">
+            <i class="fa-solid fa-text-height" title="フォントサイズ"></i>
+            <input type="range" id="ocr-font-size" min="10" max="24" value="13" step="1">
+            <span id="ocr-font-size-val">13px</span>
+          </div>
+          <div class="ocr-force-sep"></div>
+          <button class="ocr-force-btn" id="ocr-force-toggle"
+            title="テキスト層があるページはテキスト抽出を優先します（クリックでON）">
+            <i class="fa-solid fa-font"></i>テキスト層優先
+          </button>
+        </div>
+        <textarea id="ocr-textarea" spellcheck="false"
+          placeholder="ページを選択してOCRボタンを押すと&#10;テキストがここに表示されます..."></textarea>
+      </div>
+
+    </div>
+
+    <!-- フッター -->
+    <div class="ocr-ft">
+      <span id="ocr-status"></span>
+      <button class="btn btn-pri" id="btn-ocr-copy">
+        <i class="fa-solid fa-copy"></i>クリップボードにコピー
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<!-- ===================== WELCOME SCREEN ================ -->
+<div id="welcome-overlay" class="hidden" role="dialog" aria-modal="true" aria-label="PDF Studio Pro へようこそ">
+  <div id="welcome-modal">
+
+    <div class="wc-logo">
+      <i class="fa-solid fa-layer-group"></i>
+      <span>PDF Studio</span>
+    </div>
+
+    <div>
+      <h1 class="wc-title">PDFの整理・編集を、<br>もっとスマートに。</h1>
+      <p class="wc-sub">ページの並べ替え・回転・結合・分割を、ブラウザだけで完結。<br>ファイルはサーバーに送信されないため安全に使えます。</p>
+    </div>
+
+    <div class="wc-features">
+      <div class="wc-feat">
+        <div class="wc-feat-icon" style="--fi-c:#2563eb"><i class="fa-solid fa-cloud-arrow-up"></i></div>
+        <div class="wc-feat-text">
+          <strong>ファイル追加</strong>
+          <span>PDF・JPG・PNGをドラッグ&ドロップ、またはツールバーの「追加」から読み込み</span>
+        </div>
+      </div>
+      <div class="wc-feat">
+        <div class="wc-feat-icon" style="--fi-c:#10b981"><i class="fa-solid fa-grip-dots-vertical"></i></div>
+        <div class="wc-feat-text">
+          <strong>ページ並べ替え</strong>
+          <span>カードをドラッグして自由に順序変更。複数選択してまとめて移動も可能</span>
+        </div>
+      </div>
+      <div class="wc-feat">
+        <div class="wc-feat-icon" style="--fi-c:#d97706"><i class="fa-solid fa-rotate-right"></i></div>
+        <div class="wc-feat-text">
+          <strong>回転・選択操作</strong>
+          <span>Ctrl+クリックで複数選択。ツールバーまたは [←][→] キーで回転</span>
+        </div>
+      </div>
+      <div class="wc-feat">
+        <div class="wc-feat-icon" style="--fi-c:#16a34a"><i class="fa-solid fa-file-export"></i></div>
+        <div class="wc-feat-text">
+          <strong>PDF書き出し</strong>
+          <span>選択ページのみ、または全ページをPDFとして保存。圧縮・メタデータ設定も可能</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="wc-divider"></div>
+
+    <div class="wc-steps">
+      <div class="wc-step">
+        <span class="wc-step-n">1</span>
+        <span>ファイルを追加</span>
+      </div>
+      <i class="fa-solid fa-arrow-right wc-arr"></i>
+      <div class="wc-step">
+        <span class="wc-step-n">2</span>
+        <span>ページを選択・整理</span>
+      </div>
+      <i class="fa-solid fa-arrow-right wc-arr"></i>
+      <div class="wc-step">
+        <span class="wc-step-n">3</span>
+        <span>PDFで書き出し</span>
+      </div>
+    </div>
+
+    <div class="wc-shortcuts">
+      <span class="wc-key"><kbd>Ctrl</kbd>+<kbd>A</kbd> 全選択</span>
+      <span class="wc-key"><kbd>Ctrl</kbd>+<kbd>クリック</kbd> 複数選択</span>
+      <span class="wc-key"><kbd>Shift</kbd>+<kbd>クリック</kbd> 範囲選択</span>
+      <span class="wc-key"><kbd>←</kbd><kbd>→</kbd> 回転</span>
+      <span class="wc-key"><kbd>Del</kbd> 削除</span>
+      <span class="wc-key"><kbd>T</kbd> サムネイル表示</span>
+      <span class="wc-key"><kbd>L</kbd> リスト表示</span>
+    </div>
+
+    <div class="wc-foot">
+      <label class="wc-skip">
+        <input type="checkbox" id="wc-no-show">
+        <span>次回から表示しない</span>
+      </label>
+      <button class="btn btn-pri wc-start" id="wc-start">
+        <i class="fa-solid fa-rocket"></i>始める
+      </button>
+    </div>
+
+  </div>
+</div>
+
+<!-- ===================== PROPS MODAL ================ -->
+<div id="props-overlay" class="hidden" role="dialog" aria-modal="true" aria-label="文書プロパティ">
+  <div id="props-modal">
+    <div class="props-hd">
+      <div class="props-title">
+        <i class="fa-solid fa-circle-info"></i>文書プロパティ
+      </div>
+      <button class="vhd-btn close" id="props-close" title="閉じる">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+    <div id="props-body">
+      <div class="props-loading">
+        <i class="fa-solid fa-spinner"></i><span>読み込み中...</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<input type="file" id="file-input" accept=".pdf, .jpg, .jpeg, .png" multiple hidden>
+
+<!-- ======================================================
+     External Libraries (loaded synchronously before JS)
+     ====================================================== -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.2/Sortable.min.js"></script>
+<script src="https://unpkg.com/tesseract.js@5.0.4/dist/tesseract.min.js"></script>
+
+<script src="script.js"></script>
+
+</body></html>
