@@ -1724,3 +1724,361 @@ input[type="checkbox"]:checked + .tg-track .tg-thumb { transform: translateX(14p
 #viewer-text-ocr-btn.rerun-mode:hover {
   background: rgba(124, 58, 237, .14);
 }
+
+/* =========================================================
+   SPLIT & DOWNLOAD MODAL
+   ========================================================= */
+#split-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 650;
+  background: rgba(5, 15, 30, 0.78);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: fadeIn .16s ease;
+}
+#split-overlay.hidden { display: none; }
+
+#split-modal {
+  background: var(--c-card);
+  border-radius: var(--r-lg);
+  width: min(880px, 94vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 32px 80px rgba(0,0,0,.50), 0 0 0 1px rgba(255,255,255,.06);
+  overflow: hidden;
+}
+
+.split-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 12px 16px;
+  border-bottom: 1px solid var(--c-bd);
+  background: #fff;
+  flex-shrink: 0;
+}
+.split-title {
+  font-family: var(--font-hd);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--c-ok);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.split-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.split-body::-webkit-scrollbar { width: 5px; }
+.split-body::-webkit-scrollbar-thumb { background: var(--c-bd); border-radius: 3px; }
+
+/* ── クイック分割 ── */
+.split-quick {
+  background: #f7f9fc;
+  border: 1.5px solid var(--c-bd);
+  border-radius: var(--r);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.split-quick-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--c-t2);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.split-quick-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--c-t2);
+  flex-wrap: wrap;
+}
+.split-quick-row input[type="number"] {
+  width: 58px;
+  padding: 5px 8px;
+  border: 1px solid var(--c-bd);
+  border-radius: 6px;
+  font-family: var(--font-mo);
+  font-size: 12.5px;
+  color: var(--c-t1);
+}
+#split-add-remaining { margin-left: auto; }
+.split-quick-hint {
+  font-size: 11px;
+  color: var(--c-t3);
+  line-height: 1.6;
+}
+.split-quick-hint code {
+  background: #e9eef5;
+  color: var(--c-t2);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-mo);
+}
+.split-quick-hint i { color: var(--c-acc); }
+
+/* ── ページストリップ ── */
+.split-strip-wrap {
+  border: 1.5px solid var(--c-bd);
+  border-radius: var(--r);
+  background: #f7f9fc;
+  padding: 12px 10px;
+  max-height: 230px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+.split-strip-wrap::-webkit-scrollbar { width: 5px; }
+.split-strip-wrap::-webkit-scrollbar-thumb { background: var(--c-bd); border-radius: 3px; }
+
+#split-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0;
+}
+
+.split-page {
+  width: 42px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  flex-shrink: 0;
+}
+.split-page-img-wrap {
+  width: 34px;
+  height: 46px;
+  border-radius: 3px;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px rgba(0,0,0,.10);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: box-shadow var(--tr);
+}
+.split-page-img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.split-page.unassigned .split-page-img-wrap {
+  opacity: .38;
+  background: repeating-linear-gradient(45deg, #eef2f7, #eef2f7 4px, #e2e8f0 4px, #e2e8f0 8px);
+}
+.split-page-num {
+  font-family: var(--font-mo);
+  font-size: 9px;
+  color: var(--c-t3);
+}
+.split-page.unassigned .split-page-num { color: #b6c0cd; }
+
+.split-divider {
+  flex-shrink: 0;
+  width: 13px;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.split-div-btn {
+  width: 13px;
+  height: 26px;
+  margin-top: 20px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8px;
+  transition: all var(--tr);
+  pointer-events: none;
+}
+.split-divider:hover .split-div-btn { background: var(--c-acc-lt); color: var(--c-acc); }
+.split-divider.cut .split-div-btn { background: var(--c-ok); color: #fff; }
+.split-divider.cut:hover .split-div-btn { background: var(--c-ok-hv); }
+
+/* ── 出力ファイル一覧 ── */
+.split-groups-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+}
+.split-groups-hd > span {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--c-t2);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#split-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.split-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1.5px solid var(--c-bd);
+  border-radius: var(--r);
+  background: #fff;
+  transition: border-color .15s, box-shadow .15s;
+}
+.split-group.invalid { border-color: var(--c-err); }
+.split-group.flash { animation: splitFlash .5s ease; }
+@keyframes splitFlash {
+  0%, 100% { box-shadow: none; }
+  30% { box-shadow: 0 0 0 3px rgba(220,38,38,.35); }
+}
+
+.split-g-color { width: 7px; height: 36px; border-radius: 4px; flex-shrink: 0; }
+
+.split-g-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.split-g-name, .split-g-range {
+  border: 1px solid var(--c-bd);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-family: var(--font);
+  color: var(--c-t1);
+  width: 100%;
+}
+.split-g-name:focus, .split-g-range:focus { outline: none; border-color: var(--c-acc); }
+.split-g-range { font-family: var(--font-mo); color: var(--c-t2); font-size: 11.5px; }
+.split-group.invalid .split-g-range { border-color: var(--c-err); color: var(--c-err); }
+
+.split-g-meta {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--c-t3);
+  font-family: var(--font-mo);
+  min-width: 48px;
+  text-align: right;
+}
+
+.split-g-del {
+  border: none;
+  background: transparent;
+  color: var(--c-t3);
+  width: 28px; height: 28px;
+  border-radius: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  transition: all var(--tr);
+}
+.split-g-del:hover { background: var(--c-err-lt); color: var(--c-err); }
+
+/* ── フッター ── */
+.split-ft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-top: 1px solid var(--c-bd);
+  background: #fff;
+  flex-shrink: 0;
+  gap: 12px;
+}
+#split-summary {
+  font-size: 12px;
+  color: var(--c-t2);
+  line-height: 1.5;
+}
+#split-summary.warn { color: var(--c-warn); }
+
+/* =========================================================
+   HOVER MAGNIFIER — ホバー／クリックで拡大プレビュー
+   ========================================================= */
+#mag-popup {
+  position: fixed;
+  /* 分割モーダル(650)等の内部でも使うため全オーバーレイより最前面に。
+     他モーダルを開く際はJS側で明示的にhide()するため重なりの心配はない。 */
+  z-index: 950;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none; /* ポップアップ自体はマウス操作を奪わない */
+}
+#mag-popup.hidden { display: none; }
+
+#mag-inner {
+  background: #1b2438;
+  border-radius: 10px;
+  box-shadow: 0 20px 56px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.08);
+  padding: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-width: 200px;
+  min-height: 200px;
+}
+#mag-canvas {
+  display: none;
+  /* 検査成績表のような細かい文字の帳票でも判読できる大きさを確保しつつ、
+     画面からはみ出さないようビューポート比でも制限する */
+  max-width: min(820px, 64vw);
+  max-height: min(920px, 84vh);
+  border-radius: 4px;
+  box-shadow: 0 2px 14px rgba(0,0,0,.35);
+}
+#mag-ld {
+  padding: 60px 80px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255,255,255,.55);
+  font-size: 26px;
+}
+#mag-ld.hidden { display: none; }
+#mag-ld i { animation: spin 1s linear infinite; }
+
+#mag-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(15,20,30,.88);
+  padding: 3px 11px;
+  border-radius: 20px;
+  font-family: var(--font-mo);
+  box-shadow: 0 2px 8px rgba(0,0,0,.3);
+}
