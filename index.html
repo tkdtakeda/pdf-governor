@@ -66,6 +66,13 @@
       <i class="fa-solid fa-download"></i>全て
     </button>
 
+    <div class="tb-sep"></div>
+
+    <!-- 分割ダウンロード（グリーン系：複数ファイルに分割してエクスポート） -->
+    <button class="btn btn-ok" id="btn-split" disabled title="複数ファイルに分割してまとめてダウンロード">
+      <i class="fa-solid fa-scissors"></i>分割
+    </button>
+
     <div class="tb-gap"></div>
 
     <!-- Card size slider (thumbnail view only) -->
@@ -368,8 +375,8 @@
       <div class="wc-feat">
         <div class="wc-feat-icon" style="--fi-c:#16a34a"><i class="fa-solid fa-file-export"></i></div>
         <div class="wc-feat-text">
-          <strong>PDF書き出し</strong>
-          <span>選択ページのみ、または全ページをPDFとして保存。圧縮・メタデータ設定も可能</span>
+          <strong>PDF書き出し・分割</strong>
+          <span>選択ページ・全ページの保存に加え、複数ファイルへ分割してまとめてダウンロードも可能</span>
         </div>
       </div>
     </div>
@@ -431,6 +438,54 @@
       <div class="props-loading">
         <i class="fa-solid fa-spinner"></i><span>読み込み中...</span>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== SPLIT & DOWNLOAD MODAL ============= -->
+<div id="split-overlay" class="hidden" role="dialog" aria-modal="true" aria-label="PDFを分割してダウンロード">
+  <div id="split-modal">
+    <div class="split-hd">
+      <div class="split-title">
+        <i class="fa-solid fa-scissors"></i>PDFを分割してダウンロード
+      </div>
+      <button class="vhd-btn close" id="split-close" title="閉じる [Esc]">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </div>
+
+    <div class="split-body">
+      <div class="split-quick">
+        <span class="split-quick-label"><i class="fa-solid fa-wand-magic-sparkles"></i>クイック分割</span>
+        <div class="split-quick-row">
+          <span>ページ</span>
+          <input type="number" id="split-every-n" min="1" value="1">
+          <span>枚ごとに分割する</span>
+          <button class="btn btn-gh" id="split-apply-every">適用</button>
+          <button class="btn btn-gh" id="split-add-remaining" style="display:none;"></button>
+        </div>
+        <p class="split-quick-hint">
+          ページの間にある <i class="fa-solid fa-scissors"></i> をクリックすると、その位置で分割／結合を切り替えられます。<br>
+          各ファイルのページ範囲は下のテキスト欄で直接編集も可能です（例: <code>1-4,6-8</code>）。
+        </p>
+      </div>
+
+      <div class="split-strip-wrap">
+        <div id="split-strip"></div>
+      </div>
+
+      <div class="split-groups-hd">
+        <span><i class="fa-solid fa-layer-group"></i>出力ファイル一覧</span>
+        <button class="btn btn-gh" id="split-add-group"><i class="fa-solid fa-plus"></i>ファイルを追加</button>
+      </div>
+      <div id="split-groups"></div>
+    </div>
+
+    <div class="split-ft">
+      <div id="split-summary">−</div>
+      <button class="btn btn-ok" id="split-download" disabled>
+        <i class="fa-solid fa-download"></i>ダウンロード
+      </button>
     </div>
   </div>
 </div>

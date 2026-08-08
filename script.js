@@ -51,6 +51,9 @@ const AREA_RATIO    = 1.35;
 // テキスト層に有意なテキストが存在するとみなす最小文字数（空白除き）
 const TEXT_LAYER_THRESHOLD = 10;
 
+// pdf-libでページコピーできないファイル（暗号化・破損等）を画像化復旧する際のJPEG品質
+const FALLBACK_RASTER_QUALITY = 0.92;
+
 // ============================================================
 // STATE
 // ============================================================
@@ -402,6 +405,33 @@ function syncSelDOM() {
 // ============================================================
 // EXPORT (PDF-lib)
 // ============================================================
+/**
+ * ページをcanvasにレンダリングしJPEGバイト列として返す（回転は焼き込み済み）。
+ * pdf-libで直接コピーできないページ（暗号化・破損PDF等）の復旧、および圧縮書き出しで使用。
+ */
+async function rasterizeItemToImageData(item, quality) {
+  const jsDoc = S.jsDocs.get(item.fileId);
+  if (!jsDoc) return null;
+
+  const page = await jsDoc.getPage(item.pageIndex + 1);
+  const totalRot = (page.rotate + item.rotation) % 360;
+  const vp = page.getViewport({ scale: 1.5, rotation: totalRot });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(vp.width);
+  canvas.height = Math.round(vp.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+  const imgDataUrl = canvas.toDataURL('image/jpeg', quality);
+  const imgBytes = await fetch(imgDataUrl).then(res => res.arrayBuffer());
+
+  const origVp = page.getViewport({ scale: 1.0, rotation: totalRot });
+  return { imgBytes, width: origVp.width, height: origVp.height };
+}
+
 async function exportItems(items, name) {
   if (!items.length) return;
   try {
@@ -427,29 +457,12 @@ async function exportItems(items, name) {
     if (isCompress) {
       for (let i = 0; i < items.length; i++) {
         showProg(i + 1, items.length, '画像化・圧縮中');
-        const item = items[i];
-        const jsDoc = S.jsDocs.get(item.fileId);
-        if (!jsDoc) continue;
+        const data = await rasterizeItemToImageData(items[i], compQuality);
+        if (!data) continue;
 
-        const page = await jsDoc.getPage(item.pageIndex + 1);
-        const totalRot = (page.rotate + item.rotation) % 360;
-        const vp = page.getViewport({ scale: 1.5, rotation: totalRot });
-
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(vp.width);
-        canvas.height = Math.round(vp.height);
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        await page.render({ canvasContext: ctx, viewport: vp }).promise;
-
-        const imgDataUrl = canvas.toDataURL('image/jpeg', compQuality);
-        const imgBytes = await fetch(imgDataUrl).then(res => res.arrayBuffer());
-        const pdfImage = await newDoc.embedJpg(imgBytes);
-
-        const origVp = page.getViewport({ scale: 1.0, rotation: totalRot });
-        const pdfPage = newDoc.addPage([origVp.width, origVp.height]);
-        pdfPage.drawImage(pdfImage, { x: 0, y: 0, width: origVp.width, height: origVp.height });
+        const pdfImage = await newDoc.embedJpg(data.imgBytes);
+        const pdfPage = newDoc.addPage([data.width, data.height]);
+        pdfPage.drawImage(pdfImage, { x: 0, y: 0, width: data.width, height: data.height });
       }
     } else {
       const groups = new Map();
@@ -460,23 +473,66 @@ async function exportItems(items, name) {
 
       const slots = new Array(items.length);
       let done = 0;
+      const fallbackFiles = [];
 
-      for (const [fid, group] of groups) {
-        const f = S.files.get(fid);
+      for (const [groupFileId, group] of groups) {
+        const f = S.files.get(groupFileId);
         if (!f) continue;
-        const srcDoc = await PDFDocument.load(f.data.slice(0));
-        const idxs   = group.map(g => g.item.pageIndex);
-        const copied = await newDoc.copyPages(srcDoc, idxs);
-        group.forEach((g, k) => {
-          slots[g.i] = { page: copied[k], rot: g.item.rotation };
-          showProg(++done, items.length, 'エクスポート中');
-        });
+
+        // pdf-libは暗号化PDF（開く際のパスワードが不要なものも含む）のストリームを
+        // 復号できない。{ ignoreEncryption: true } はエラーを止めるだけでページの
+        // 中身は暗号化されたままコピーされ、結果が壊れたPDFになってしまうため使わない。
+        // 代わりに読み込み失敗を検知し、pdf.js（表示に使っているレンダラー）でページを
+        // 画像化して復旧する（バッチ全体を失敗させない）。
+        let copied = null;
+        let wasEncrypted = false;
+        try {
+          const srcDoc = await PDFDocument.load(f.data.slice(0));
+          const idxs   = group.map(entry => entry.item.pageIndex);
+          copied = await newDoc.copyPages(srcDoc, idxs);
+        } catch (e) {
+          wasEncrypted = /encrypt/i.test(e?.message || '');
+          console.error(`「${f.name}」の読み込みに失敗したため画像化して復旧します${wasEncrypted ? '（暗号化PDF）' : ''}:`, e);
+          fallbackFiles.push({ name: f.name, encrypted: wasEncrypted });
+        }
+
+        for (let k = 0; k < group.length; k++) {
+          const entry = group[k];
+          if (copied) {
+            slots[entry.i] = { type: 'copy', page: copied[k], rot: entry.item.rotation };
+          } else {
+            const data = await rasterizeItemToImageData(entry.item, FALLBACK_RASTER_QUALITY);
+            slots[entry.i] = data ? { type: 'image', ...data } : null;
+          }
+          showProg(++done, items.length, copied ? 'エクスポート中' : '画像化して復旧中');
+        }
       }
 
-      slots.forEach(({ page, rot }) => {
-        if (rot) page.setRotation(degrees((page.getRotation().angle + rot) % 360));
-        newDoc.addPage(page);
-      });
+      for (const slot of slots) {
+        if (!slot) continue;
+        if (slot.type === 'copy') {
+          const { page, rot } = slot;
+          if (rot) page.setRotation(degrees((page.getRotation().angle + rot) % 360));
+          newDoc.addPage(page);
+        } else {
+          const pdfImage = await newDoc.embedJpg(slot.imgBytes);
+          const pdfPage = newDoc.addPage([slot.width, slot.height]);
+          pdfPage.drawImage(pdfImage, { x: 0, y: 0, width: slot.width, height: slot.height });
+        }
+      }
+
+      if (fallbackFiles.length) {
+        const encNames   = [...new Set(fallbackFiles.filter(x => x.encrypted).map(x => x.name))];
+        const otherNames = [...new Set(fallbackFiles.filter(x => !x.encrypted).map(x => x.name))];
+        const msgs = [];
+        if (encNames.length) {
+          msgs.push(`保護されたPDF（${encNames.join(', ')}）は、開く際にパスワードが不要でも内部的に暗号化されている場合があります。該当ページは画像として書き出しました。`);
+        }
+        if (otherNames.length) {
+          msgs.push(`一部のファイル（${otherNames.join(', ')}）は破損している可能性があるため、該当ページを画像として書き出しました。`);
+        }
+        alert(msgs.join('\n'));
+      }
     }
 
     showProg(items.length, items.length, 'ファイル構築中');
@@ -495,32 +551,36 @@ async function exportItems(items, name) {
   }
 }
 
-function getExportName(items, isAll) {
-  let defaultName = 'merged.pdf';
-  if (items.length > 0) {
-    const fileNames = [...new Set(items.map(w => {
-      const f = S.files.get(w.fileId);
-      return f ? f.name.replace(/\.pdf$/i, '') : null;
-    }).filter(Boolean))];
+/**
+ * items（複数ファイルにまたがる場合あり）から書き出しファイル名のベース（拡張子なし）を算出する。
+ * 単一ファイル由来ならそのファイル名、複数ファイルなら共通のプレフィックスを使う。
+ */
+function computeBaseName(items) {
+  if (!items.length) return 'merged';
+  const fileNames = [...new Set(items.map(w => {
+    const f = S.files.get(w.fileId);
+    return f ? f.name.replace(/\.pdf$/i, '') : null;
+  }).filter(Boolean))];
 
-    if (fileNames.length === 1) {
-      defaultName = fileNames[0] + (isAll ? '_ALL.pdf' : '_selected.pdf');
-    } else if (fileNames.length > 1) {
-      let prefix = fileNames[0];
-      for (let i = 1; i < fileNames.length; i++) {
-        while (fileNames[i].indexOf(prefix) !== 0) {
-          prefix = prefix.substring(0, prefix.length - 1);
-          if (!prefix) break;
-        }
-      }
-      if (prefix.length >= 2) {
-        prefix = prefix.replace(/[_\-\s]+$/, '');
-        defaultName = prefix + (isAll ? '_ALL.pdf' : '_selected.pdf');
-      } else {
-        defaultName = fileNames[0] + '_etc' + (isAll ? '_ALL.pdf' : '_selected.pdf');
+  if (fileNames.length === 1) return fileNames[0];
+  if (fileNames.length > 1) {
+    let prefix = fileNames[0];
+    for (let i = 1; i < fileNames.length; i++) {
+      while (fileNames[i].indexOf(prefix) !== 0) {
+        prefix = prefix.substring(0, prefix.length - 1);
+        if (!prefix) break;
       }
     }
+    if (prefix.length >= 2) {
+      return prefix.replace(/[_\-\s]+$/, '');
+    }
+    return fileNames[0] + '_etc';
   }
+  return 'merged';
+}
+
+function getExportName(items, isAll) {
+  const defaultName = computeBaseName(items) + (isAll ? '_ALL.pdf' : '_selected.pdf');
   const name = prompt('保存するファイル名を入力してください:', defaultName);
   return name ? (name.toLowerCase().endsWith('.pdf') ? name : name + '.pdf') : null;
 }
@@ -535,6 +595,379 @@ const expAll = () => {
   const name = getExportName(items, true);
   if (name) exportItems(items, name);
 };
+
+// ============================================================
+// SPLIT & DOWNLOAD — PDFを複数ファイルに分割してまとめてダウンロード
+//
+// 「ページ間の✂をクリックして分割位置を指定する」直接操作と、
+// 「1-4,6-8 のようなページ範囲を直接入力する」テキスト指定の
+// 両方を同じグループ配列（_groups）に対して行えるようにしている。
+// ============================================================
+const SplitTool = (() => {
+  let _open     = false;
+  let _groups   = [];  // [{ id, name, rangeText }]
+  let _gcounter = 0;
+
+  const newGroupId = () => 'sg' + (++_gcounter);
+
+  // ── ページ範囲テキストの解析／圧縮 ──────────────────────
+  // 印刷ダイアログ等でおなじみの "1-4,6-8" 形式。前提知識の再利用で覚え直しを不要にする。
+  function parseRangeText(text, maxN) {
+    const idxs = [];
+    const invalid = [];
+    const tokens = (text || '').split(',').map(t => t.trim()).filter(Boolean);
+    for (const tok of tokens) {
+      const m = tok.match(/^(\d+)\s*-\s*(\d+)$/);
+      if (m) {
+        const a = parseInt(m[1], 10), b = parseInt(m[2], 10);
+        if (a < 1 || b < 1 || a > maxN || b > maxN) { invalid.push(tok); continue; }
+        if (a <= b) { for (let p = a; p <= b; p++) idxs.push(p - 1); }
+        else        { for (let p = a; p >= b; p--) idxs.push(p - 1); }
+      } else if (/^\d+$/.test(tok)) {
+        const p = parseInt(tok, 10);
+        if (p < 1 || p > maxN) { invalid.push(tok); continue; }
+        idxs.push(p - 1);
+      } else {
+        invalid.push(tok);
+      }
+    }
+    return { idxs, invalid };
+  }
+
+  // 0-basedページ位置配列 → "1-4,6-8" 形式の文字列
+  function compressRange(idxs) {
+    if (!idxs.length) return '';
+    const sorted = [...new Set(idxs)].sort((a, b) => a - b);
+    const parts = [];
+    let start = sorted[0], prev = sorted[0];
+    for (let i = 1; i <= sorted.length; i++) {
+      const cur = sorted[i];
+      if (cur === prev + 1) { prev = cur; continue; }
+      parts.push(start === prev ? `${start + 1}` : `${start + 1}-${prev + 1}`);
+      start = prev = cur;
+    }
+    return parts.join(',');
+  }
+
+  function isSimpleContiguous(idxs) {
+    if (!idxs.length) return false;
+    for (let i = 1; i < idxs.length; i++) if (idxs[i] !== idxs[i - 1] + 1) return false;
+    return true;
+  }
+
+  function autoName(idxs) {
+    const range = compressRange(idxs).replace(/,/g, '+');
+    return `${computeBaseName(S.ws)}_p${range || '0'}`;
+  }
+
+  // 各ページが現在どのグループに属するか（複数該当時は先勝ち）。ストリップの色分け用。
+  function computeAssignment() {
+    const assign = new Array(S.ws.length).fill(-1);
+    _groups.forEach((grp, gi) => {
+      const { idxs } = parseRangeText(grp.rangeText, S.ws.length);
+      idxs.forEach(pos => { if (assign[pos] === -1) assign[pos] = gi; });
+    });
+    return assign;
+  }
+
+  // ── 分割点（ページ間の✂）クリック ───────────────────────
+  // boundary は 1..N-1。0-basedで boundary-1（前）と boundary（後）が対象。
+  function onDividerClick(boundary) {
+    const assign = computeAssignment();
+    const gB = assign[boundary - 1];
+    const gA = assign[boundary];
+
+    if (gB !== -1 && gB === gA) {
+      // 同じグループが両側を含む → 単純な連番範囲であればそこで分割
+      const grp = _groups[gB];
+      const { idxs } = parseRangeText(grp.rangeText, S.ws.length);
+      if (!isSimpleContiguous(idxs)) { flashInvalid(grp.id); return; }
+      const left  = idxs.filter(p => p < boundary);
+      const right = idxs.filter(p => p >= boundary);
+      if (!left.length || !right.length) return;
+      const newLeft  = { id: newGroupId(), name: autoName(left),  rangeText: compressRange(left) };
+      const newRight = { id: newGroupId(), name: autoName(right), rangeText: compressRange(right) };
+      _groups.splice(gB, 1, newLeft, newRight);
+      render();
+      return;
+    }
+
+    if (gB !== -1 && gA !== -1 && gB !== gA) {
+      // 隣接する別々のグループ → 単純な連番範囲同士なら結合（トグルで元に戻す動き）
+      const grpB = _groups[gB], grpA = _groups[gA];
+      const idxsB = parseRangeText(grpB.rangeText, S.ws.length).idxs;
+      const idxsA = parseRangeText(grpA.rangeText, S.ws.length).idxs;
+      if (!isSimpleContiguous(idxsB) || !isSimpleContiguous(idxsA)) {
+        flashInvalid(grpB.id); flashInvalid(grpA.id); return;
+      }
+      if (idxsB[idxsB.length - 1] !== boundary - 1 || idxsA[0] !== boundary) return;
+      const iB = _groups.indexOf(grpB), iA = _groups.indexOf(grpA);
+      if (Math.abs(iB - iA) !== 1) return;
+      const merged = { id: newGroupId(), name: autoName([...idxsB, ...idxsA]), rangeText: compressRange([...idxsB, ...idxsA]) };
+      _groups.splice(Math.min(iB, iA), 2, merged);
+      render();
+      return;
+    }
+
+    if ((gB === -1) !== (gA === -1)) {
+      // 片側だけ未割り当て → 隣接グループが単純な連番範囲ならそのページを取り込んで拡張
+      const gi  = gB === -1 ? gA : gB;
+      const grp = _groups[gi];
+      const idxs = parseRangeText(grp.rangeText, S.ws.length).idxs;
+      if (!isSimpleContiguous(idxs)) { flashInvalid(grp.id); return; }
+      if (gB === -1 && idxs[0] === boundary)                        idxs.unshift(boundary - 1);
+      else if (gA === -1 && idxs[idxs.length - 1] === boundary - 1) idxs.push(boundary);
+      else return;
+      grp.rangeText = compressRange(idxs);
+      render();
+    }
+    // 両側とも未割り当ての場合は何もしない（「ファイルを追加」やテキスト入力で対応）
+  }
+
+  function flashInvalid(gid) {
+    const el = document.querySelector(`.split-group[data-gid="${gid}"]`);
+    if (!el) return;
+    el.classList.remove('flash');
+    void el.offsetWidth; // reflowでアニメーションを再トリガー
+    el.classList.add('flash');
+  }
+
+  // ── クイック操作 ─────────────────────────────────────────
+  function applyEveryN(n) {
+    if (!n || n < 1) return;
+    const N = S.ws.length;
+    const newGroups = [];
+    for (let start = 0; start < N; start += n) {
+      const end = Math.min(start + n, N) - 1;
+      const idxs = [];
+      for (let p = start; p <= end; p++) idxs.push(p);
+      newGroups.push({ id: newGroupId(), name: autoName(idxs), rangeText: compressRange(idxs) });
+    }
+    _groups = newGroups;
+    render();
+  }
+
+  function addGroup(rangeText = '') {
+    _groups.push({ id: newGroupId(), name: `${computeBaseName(S.ws)}_${_groups.length + 1}`, rangeText });
+    render();
+  }
+
+  function addRemaining() {
+    const assign = computeAssignment();
+    const idxs = assign.reduce((acc, gi, pos) => { if (gi === -1) acc.push(pos); return acc; }, []);
+    if (!idxs.length) return;
+    _groups.push({ id: newGroupId(), name: autoName(idxs), rangeText: compressRange(idxs) });
+    render();
+  }
+
+  function removeGroup(gid) {
+    _groups = _groups.filter(x => x.id !== gid);
+    render();
+  }
+
+  // ── レンダリング ─────────────────────────────────────────
+  // render()  : 構造ごと再構築（グループの追加・削除・分割・結合時のみ）
+  // updateDerived(): 既存DOMの状態だけ更新（テキスト入力中に使用。フォーカスを失わない）
+  function render() {
+    renderStrip();
+    renderGroups();
+    updateDerived();
+  }
+
+  function renderStrip() {
+    const wrap = g('split-strip');
+    if (!wrap) return;
+    const assign = computeAssignment();
+    let html = '';
+    S.ws.forEach((item, pos) => {
+      const gi    = assign[pos];
+      const color = gi >= 0 ? FILE_COLORS[gi % FILE_COLORS.length] : null;
+      html += `<div class="split-page${gi < 0 ? ' unassigned' : ''}" data-pos="${pos}">
+        <div class="split-page-img-wrap" style="${color ? `box-shadow:0 0 0 2px ${color}` : ''}">
+          ${item.thumbnail ? `<img class="split-page-img" src="${item.thumbnail}" alt="">` : ''}
+        </div>
+        <span class="split-page-num">${pos + 1}</span>
+      </div>`;
+      if (pos < S.ws.length - 1) {
+        const boundary = pos + 1;
+        const cut = assign[pos] !== assign[pos + 1];
+        html += `<div class="split-divider${cut ? ' cut' : ''}" data-boundary="${boundary}" title="クリックで分割位置を切り替え">
+          <button class="split-div-btn" type="button" tabindex="-1"><i class="fa-solid fa-scissors"></i></button>
+        </div>`;
+      }
+    });
+    wrap.innerHTML = html;
+  }
+
+  function renderGroups() {
+    const wrap = g('split-groups');
+    if (!wrap) return;
+    wrap.innerHTML = _groups.map((gr, gi) => {
+      const color  = FILE_COLORS[gi % FILE_COLORS.length];
+      const parsed = parseRangeText(gr.rangeText, S.ws.length);
+      return `<div class="split-group" data-gid="${gr.id}">
+        <div class="split-g-color" style="background:${color}"></div>
+        <div class="split-g-main">
+          <input type="text" class="split-g-name" data-gid="${gr.id}" data-field="name" value="${escAttr(gr.name)}" placeholder="ファイル名">
+          <input type="text" class="split-g-range" data-gid="${gr.id}" data-field="rangeText" value="${escAttr(gr.rangeText)}" placeholder="例: 1-4,6-8">
+        </div>
+        <span class="split-g-meta">${parsed.idxs.length}ページ</span>
+        <button class="split-g-del" data-gid="${gr.id}" title="このファイルを削除"><i class="fa-solid fa-trash-can"></i></button>
+      </div>`;
+    }).join('');
+  }
+
+  function updateDerived() {
+    const assign = computeAssignment();
+
+    document.querySelectorAll('#split-strip .split-page').forEach(el => {
+      const pos     = Number(el.dataset.pos);
+      const gi      = assign[pos];
+      const imgWrap = el.querySelector('.split-page-img-wrap');
+      el.classList.toggle('unassigned', gi < 0);
+      if (imgWrap) imgWrap.style.boxShadow = gi >= 0 ? `0 0 0 2px ${FILE_COLORS[gi % FILE_COLORS.length]}` : '';
+    });
+    document.querySelectorAll('#split-strip .split-divider').forEach(el => {
+      const b = Number(el.dataset.boundary);
+      el.classList.toggle('cut', assign[b - 1] !== assign[b]);
+    });
+
+    let totalFiles = 0, totalPages = 0, invalidCount = 0;
+    _groups.forEach(gr => {
+      const parsed = parseRangeText(gr.rangeText, S.ws.length);
+      const row = document.querySelector(`.split-group[data-gid="${gr.id}"]`);
+      if (row) {
+        const meta = row.querySelector('.split-g-meta');
+        if (meta) meta.textContent = `${parsed.idxs.length}ページ`;
+        row.classList.toggle('invalid', parsed.invalid.length > 0);
+        const rangeInput = row.querySelector('.split-g-range');
+        if (rangeInput) rangeInput.title = parsed.invalid.length ? `無効な指定: ${parsed.invalid.join(', ')}` : '';
+      }
+      if (parsed.idxs.length > 0) { totalFiles++; totalPages += parsed.idxs.length; }
+      if (parsed.invalid.length)  invalidCount++;
+    });
+
+    const unassigned = assign.filter(x => x === -1).length;
+    const remainBtn = g('split-add-remaining');
+    if (remainBtn) {
+      if (unassigned > 0) {
+        remainBtn.style.display = '';
+        remainBtn.textContent = `残り${unassigned}ページを1ファイルに追加`;
+      } else {
+        remainBtn.style.display = 'none';
+      }
+    }
+
+    const summary = g('split-summary');
+    const dlBtn   = g('split-download');
+    if (summary && dlBtn) {
+      if (totalFiles === 0) {
+        summary.textContent = 'ページ範囲を指定してください';
+        summary.classList.remove('warn');
+        dlBtn.disabled = true;
+      } else {
+        let txt = `${totalFiles}個のファイル・計${totalPages}ページを書き出します`;
+        if (unassigned > 0)   txt += `（${unassigned}ページ含まれません）`;
+        if (invalidCount > 0) txt += ` ／ ⚠ 無効な範囲指定が${invalidCount}件あります`;
+        summary.classList.toggle('warn', invalidCount > 0);
+        summary.textContent = txt;
+        dlBtn.disabled = false;
+      }
+    }
+  }
+
+  function escAttr(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  }
+
+  // ── ダウンロード ─────────────────────────────────────────
+  async function downloadAll() {
+    const jobs = _groups
+      .map(gr => ({ gr, parsed: parseRangeText(gr.rangeText, S.ws.length) }))
+      .filter(({ parsed }) => parsed.idxs.length > 0);
+    if (!jobs.length) return;
+
+    const dlBtn = g('split-download');
+    if (dlBtn) dlBtn.disabled = true;
+
+    for (let i = 0; i < jobs.length; i++) {
+      const { gr, parsed } = jobs[i];
+      const items = parsed.idxs.map(pos => S.ws[pos]);
+      let fname = (gr.name || autoName(parsed.idxs)).trim() || autoName(parsed.idxs);
+      if (!fname.toLowerCase().endsWith('.pdf')) fname += '.pdf';
+      await exportItems(items, fname);
+      if (i < jobs.length - 1) await new Promise(r => setTimeout(r, 350));
+    }
+
+    if (dlBtn) dlBtn.disabled = false;
+    close();
+  }
+
+  // ── 開閉 ─────────────────────────────────────────────────
+  function open() {
+    if (!S.ws.length) return;
+    _groups = [];
+
+    if (S.sel.size > 0) {
+      // 既存の選択があれば、それを最初のファイルとして引き継ぐ
+      const idxs = S.ws.reduce((acc, w, i) => { if (S.sel.has(w.id)) acc.push(i); return acc; }, []);
+      _groups.push({ id: newGroupId(), name: autoName(idxs), rangeText: compressRange(idxs) });
+    } else {
+      // 選択がなければ全ページ1ファイルから開始し、✂で分割してもらう
+      const all = S.ws.map((_, i) => i);
+      _groups.push({ id: newGroupId(), name: autoName(all), rangeText: compressRange(all) });
+    }
+
+    render();
+    g('split-overlay').classList.remove('hidden');
+    _open = true;
+  }
+
+  function close() {
+    g('split-overlay').classList.add('hidden');
+    _open = false;
+  }
+
+  // ── イベント設定 ─────────────────────────────────────────
+  function setupEvents() {
+    g('split-close').addEventListener('click', close);
+    g('split-overlay').addEventListener('click', e => {
+      if (e.target === g('split-overlay')) close();
+    });
+
+    g('split-apply-every').addEventListener('click', () => {
+      applyEveryN(parseInt(g('split-every-n').value, 10));
+    });
+    g('split-every-n').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); applyEveryN(parseInt(e.target.value, 10)); }
+    });
+    g('split-add-remaining').addEventListener('click', addRemaining);
+    g('split-add-group').addEventListener('click', () => addGroup());
+
+    g('split-strip').addEventListener('click', e => {
+      const div = e.target.closest('.split-divider');
+      if (div) onDividerClick(Number(div.dataset.boundary));
+    });
+
+    g('split-groups').addEventListener('input', e => {
+      const gid   = e.target.dataset.gid;
+      const field = e.target.dataset.field;
+      if (!gid || !field) return;
+      const grp = _groups.find(x => x.id === gid);
+      if (!grp) return;
+      grp[field] = e.target.value;
+      updateDerived();
+    });
+    g('split-groups').addEventListener('click', e => {
+      const delBtn = e.target.closest('.split-g-del');
+      if (delBtn) removeGroup(delBtn.dataset.gid);
+    });
+
+    g('split-download').addEventListener('click', downloadAll);
+  }
+
+  return { setupEvents, open, close, get isOpen() { return _open; } };
+})();
 
 // ============================================================
 // HELPERS — テキスト層の有意性チェック
@@ -1152,6 +1585,7 @@ function syncUI() {
   setD('btn-ocr',     !hs);
   setD('btn-exp-sel', !hs);
   setD('btn-exp-all', !hp);
+  setD('btn-split',   !hp);
   updateStat();
 }
 
@@ -1237,6 +1671,7 @@ function initEvents() {
 
   g('btn-exp-sel').addEventListener('click', expSel);
   g('btn-exp-all').addEventListener('click', expAll);
+  g('btn-split').addEventListener('click', () => SplitTool.open());
 
   g('page-container').addEventListener('click', e => {
     if (e.target === g('page-container') ||
@@ -1244,6 +1679,12 @@ function initEvents() {
   });
 
   document.addEventListener('keydown', e => {
+    const splitOverlay = g('split-overlay');
+    if (splitOverlay && !splitOverlay.classList.contains('hidden')) {
+      if (e.key === 'Escape') SplitTool.close();
+      return;
+    }
+
     const ocrOverlay = g('ocr-overlay');
     if (ocrOverlay && !ocrOverlay.classList.contains('hidden')) {
       if (e.key === 'Escape') ocrOverlay.classList.add('hidden');
@@ -1717,6 +2158,7 @@ function init() {
   Viewer.buildDOM();
   OCR.setupEvents();
   DocProps.setupEvents();
+  SplitTool.setupEvents();
   setCardSize(CARD_SIZE_DEF);
   g('size-ctrl').classList.remove('hidden');
   g('size-sep').classList.remove('hidden');
