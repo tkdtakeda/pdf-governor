@@ -1330,7 +1330,9 @@ const Viewer = (() => {
 const Magnifier = (() => {
   const SHOW_DELAY = 350; // ホバー後にポップアップを出すまでの遅延（誤爆防止）
   const HIDE_DELAY = 120;
-  const TARGET_W   = 340; // ポップアップ内画像のCSS上の目安幅
+  // 検査成績表のような細かい文字がぎっしり入った帳票でも文字が判読できるよう、
+  // サムネイルよりかなり大きく・高解像度でレンダリングする（CSS側のmax-widthと対応）。
+  const TARGET_W   = 820;
 
   let hoverTimer  = null;
   let hideTimer   = null;
@@ -1407,7 +1409,8 @@ const Magnifier = (() => {
       await page.render({ canvasContext: off.getContext('2d'), viewport: vp }).promise;
       if (token !== renderToken) return;
 
-      const durl = off.toDataURL('image/jpeg', 0.9);
+      // 細かい文字の輪郭がJPEG圧縮でにじまないようPNGで保持する
+      const durl = off.toDataURL('image/png');
       cache.set(key, durl);
 
       canvas.width = off.width; canvas.height = off.height;

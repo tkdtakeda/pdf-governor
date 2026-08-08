@@ -2044,28 +2044,30 @@ input[type="checkbox"]:checked + .tg-track .tg-thumb { transform: translateX(14p
   background: #1b2438;
   border-radius: 10px;
   box-shadow: 0 20px 56px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.08);
-  padding: 8px;
+  padding: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
-  min-width: 110px;
-  min-height: 110px;
+  min-width: 200px;
+  min-height: 200px;
 }
 #mag-canvas {
   display: none;
-  max-width: min(340px, 46vw);
-  max-height: min(440px, 62vh);
+  /* 検査成績表のような細かい文字の帳票でも判読できる大きさを確保しつつ、
+     画面からはみ出さないようビューポート比でも制限する */
+  max-width: min(820px, 64vw);
+  max-height: min(920px, 84vh);
   border-radius: 4px;
   box-shadow: 0 2px 14px rgba(0,0,0,.35);
 }
 #mag-ld {
-  padding: 30px 40px;
+  padding: 60px 80px;
   display: flex;
   align-items: center;
   justify-content: center;
   color: rgba(255,255,255,.55);
-  font-size: 20px;
+  font-size: 26px;
 }
 #mag-ld.hidden { display: none; }
 #mag-ld i { animation: spin 1s linear infinite; }
