@@ -490,6 +490,17 @@
   </div>
 </div>
 
+<!-- ===================== HOVER MAGNIFIER ===================
+     ページカードのホバー／クリックで拡大表示するポップアップ。
+     ダブルクリックしなくても内容を確認できるようにするための軽量プレビュー。 -->
+<div id="mag-popup" class="hidden" aria-hidden="true">
+  <div id="mag-inner">
+    <canvas id="mag-canvas"></canvas>
+    <div id="mag-ld"><i class="fa-solid fa-spinner"></i></div>
+  </div>
+  <div id="mag-label"></div>
+</div>
+
 <input type="file" id="file-input" accept=".pdf, .jpg, .jpeg, .png" multiple hidden>
 
 <!-- ======================================================

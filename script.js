@@ -313,6 +313,7 @@ function rotatePage(itemId, delta, save = true) {
 
   item.thumbnail = null;
   thumbQ(() => genThumb(item));
+  Magnifier.invalidate(itemId);
 
   if (Viewer.isOpen && Viewer.currentId === itemId) Viewer.rerender();
 
@@ -769,6 +770,7 @@ const SplitTool = (() => {
   // render()  : 構造ごと再構築（グループの追加・削除・分割・結合時のみ）
   // updateDerived(): 既存DOMの状態だけ更新（テキスト入力中に使用。フォーカスを失わない）
   function render() {
+    Magnifier.hide(true);
     renderStrip();
     renderGroups();
     updateDerived();
@@ -797,6 +799,13 @@ const SplitTool = (() => {
       }
     });
     wrap.innerHTML = html;
+
+    // ホバー/クリックで拡大プレビュー（ダブルクリックできる先がこのモーダルにはないため）
+    wrap.querySelectorAll('.split-page').forEach(el => {
+      const pos  = Number(el.dataset.pos);
+      const item = S.ws[pos];
+      if (item) Magnifier.attach(el, item, pos + 1);
+    });
   }
 
   function renderGroups() {
@@ -906,6 +915,7 @@ const SplitTool = (() => {
   // ── 開閉 ─────────────────────────────────────────────────
   function open() {
     if (!S.ws.length) return;
+    Magnifier.hide(true);
     _groups = [];
 
     if (S.sel.size > 0) {
@@ -948,6 +958,7 @@ const SplitTool = (() => {
       const div = e.target.closest('.split-divider');
       if (div) onDividerClick(Number(div.dataset.boundary));
     });
+    document.querySelector('.split-strip-wrap')?.addEventListener('scroll', () => Magnifier.hide(true), { passive: true });
 
     g('split-groups').addEventListener('input', e => {
       const gid   = e.target.dataset.gid;
@@ -1251,6 +1262,7 @@ const Viewer = (() => {
     _idx       = _items.findIndex(w => w.id === itemId);
     _currentId = itemId;
     if (_idx < 0 || !_items.length) return;
+    Magnifier.hide(true);
     _open = true;
 
     // 常に「表示」タブからスタート
@@ -1308,6 +1320,147 @@ const Viewer = (() => {
 })();
 
 // ============================================================
+// HOVER MAGNIFIER — ホバー／クリックで拡大プレビュー
+//
+// これまでは内容を確認するのにダブルクリックしてビューワーを開く必要が
+// あった。カードにカーソルを乗せる（一定時間ホバー）、またはクリックする
+// だけで拡大画像がその場にポップアップ表示されるようにし、選択操作の
+// 流れを止めずに「これはどのページか」を確認できるようにする。
+// ============================================================
+const Magnifier = (() => {
+  const SHOW_DELAY = 350; // ホバー後にポップアップを出すまでの遅延（誤爆防止）
+  const HIDE_DELAY = 120;
+  const TARGET_W   = 340; // ポップアップ内画像のCSS上の目安幅
+
+  let hoverTimer  = null;
+  let hideTimer   = null;
+  let renderToken = 0;
+  const cache = new Map(); // `${itemId}:${rotation}` → dataURL
+
+  function els() {
+    return {
+      popup:  g('mag-popup'),
+      canvas: g('mag-canvas'),
+      ld:     g('mag-ld'),
+      label:  g('mag-label'),
+    };
+  }
+
+  function position(anchorRect) {
+    const { popup } = els();
+    if (!popup) return;
+    const margin = 14;
+    popup.classList.remove('hidden');
+    const pw = popup.offsetWidth  || 360;
+    const ph = popup.offsetHeight || 460;
+
+    let left = anchorRect.right + margin;
+    if (left + pw > window.innerWidth - 8) left = anchorRect.left - margin - pw;
+    left = Math.min(Math.max(8, left), Math.max(8, window.innerWidth - pw - 8));
+
+    let top = anchorRect.top + anchorRect.height / 2 - ph / 2;
+    top = Math.min(Math.max(8, top), Math.max(8, window.innerHeight - ph - 8));
+
+    popup.style.left = `${Math.round(left)}px`;
+    popup.style.top  = `${Math.round(top)}px`;
+  }
+
+  async function renderInto(item) {
+    const { canvas, ld } = els();
+    if (!canvas) return;
+    const key   = `${item.id}:${item.rotation}`;
+    const token = ++renderToken;
+
+    const cached = cache.get(key);
+    if (cached) {
+      const img = new Image();
+      img.onload = () => {
+        if (token !== renderToken) return;
+        canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+        canvas.getContext('2d').drawImage(img, 0, 0);
+        ld?.classList.add('hidden');
+        canvas.style.display = 'block';
+      };
+      img.src = cached;
+      return;
+    }
+
+    canvas.style.display = 'none';
+    ld?.classList.remove('hidden');
+
+    const jsDoc = S.jsDocs.get(item.fileId);
+    if (!jsDoc) { ld?.classList.add('hidden'); return; }
+
+    try {
+      const page = await jsDoc.getPage(item.pageIndex + 1);
+      if (token !== renderToken) return;
+
+      const dpr      = Math.min(window.devicePixelRatio || 1, 2);
+      const totalRot = (page.rotate + item.rotation) % 360;
+      const vp0      = page.getViewport({ scale: 1, rotation: totalRot });
+      const sc       = (TARGET_W * dpr) / vp0.width;
+      const vp       = page.getViewport({ scale: sc, rotation: totalRot });
+
+      const off = document.createElement('canvas');
+      off.width  = Math.round(vp.width);
+      off.height = Math.round(vp.height);
+      await page.render({ canvasContext: off.getContext('2d'), viewport: vp }).promise;
+      if (token !== renderToken) return;
+
+      const durl = off.toDataURL('image/jpeg', 0.9);
+      cache.set(key, durl);
+
+      canvas.width = off.width; canvas.height = off.height;
+      canvas.getContext('2d').drawImage(off, 0, 0);
+      ld?.classList.add('hidden');
+      canvas.style.display = 'block';
+    } catch {
+      if (token !== renderToken) return;
+      ld?.classList.add('hidden');
+    }
+  }
+
+  function showNow(item, anchorEl, pageNum) {
+    clearTimeout(hoverTimer);
+    clearTimeout(hideTimer);
+    const { label } = els();
+    if (label) label.textContent = pageNum != null ? `${pageNum}ページ目` : '';
+    position(anchorEl.getBoundingClientRect());
+    renderInto(item);
+  }
+
+  function scheduleShow(item, anchorEl, pageNum) {
+    clearTimeout(hideTimer);
+    clearTimeout(hoverTimer);
+    hoverTimer = setTimeout(() => showNow(item, anchorEl, pageNum), SHOW_DELAY);
+  }
+
+  function hide(immediate = false) {
+    clearTimeout(hoverTimer);
+    clearTimeout(hideTimer);
+    renderToken++; // 進行中のレンダリングを無効化
+    const doHide = () => g('mag-popup')?.classList.add('hidden');
+    if (immediate) doHide();
+    else hideTimer = setTimeout(doHide, HIDE_DELAY);
+  }
+
+  // 回転などでページの見た目が変わったときにキャッシュを破棄する
+  function invalidate(itemId) {
+    [...cache.keys()].forEach(k => { if (k.startsWith(itemId + ':')) cache.delete(k); });
+  }
+
+  // カード／行／ストリップ要素に配線する。クリックでも即時表示することで、
+  // 選択操作（クリック）と同じ手数で内容確認ができるようにする。
+  function attach(el, item, pageNum) {
+    el.addEventListener('mouseenter', () => scheduleShow(item, el, pageNum));
+    el.addEventListener('mouseleave', () => hide());
+    el.addEventListener('click', () => showNow(item, el, pageNum));
+  }
+
+  return { attach, hide, invalidate };
+})();
+
+// ============================================================
 // RENDER
 // ============================================================
 function renderAll() {
@@ -1354,6 +1507,7 @@ function renderSidebar() {
 }
 
 function renderWorkspace() {
+  Magnifier.hide(true);
   const pc = g('page-container');
   pc.className = S.view === 'th' ? 'vt' : 'vl';
   pc.innerHTML = '';
@@ -1415,13 +1569,14 @@ function makeCard(item, f, idx) {
         onclick="event.stopPropagation();delPage('${item.id}')">
         <i class="fa-solid fa-xmark"></i></button>
     </div>
-    <div class="pc-area" title="ダブルクリックで拡大プレビュー">${thumb}</div>
+    <div class="pc-area" title="クリック/ホバーで拡大プレビュー、ダブルクリックで全画面表示">${thumb}</div>
     <div class="pc-foot">
       <span class="pc-num">${idx + 1}</span>
       <span class="fb" style="background:${f.color}" title="${f.name}">${truncName(f.name)}</span>
     </div>`;
 
   applyRot(d.querySelector('.pc-area'), item);
+  Magnifier.attach(d.querySelector('.pc-area'), item, idx + 1);
 
   d.addEventListener('click', e => selPage(item.id, e));
   d.addEventListener('dblclick', e => {
@@ -1462,6 +1617,8 @@ function makeRow(item, f, idx) {
     Viewer.open(item.id);
   });
 
+  Magnifier.attach(d, item, idx + 1);
+
   d.addEventListener('click', e => selPage(item.id, e));
   d.addEventListener('dblclick', e => {
     if (!e.target.closest('button')) Viewer.open(item.id);
@@ -1490,6 +1647,7 @@ function initSort(container) {
     preventOnFilter: false,
 
     onStart: evt => {
+      Magnifier.hide(true);
       const el     = evt.item;
       const itemId = el.dataset.id;
       const rect   = el.getBoundingClientRect();
@@ -1677,6 +1835,7 @@ function initEvents() {
     if (e.target === g('page-container') ||
         e.target === document.getElementById('sort-wrap')) deselAll();
   });
+  g('page-container').addEventListener('scroll', () => Magnifier.hide(true), { passive: true });
 
   document.addEventListener('keydown', e => {
     const splitOverlay = g('split-overlay');
@@ -1749,6 +1908,7 @@ const DocProps = (() => {
     const body    = g('props-body');
     if (!overlay || !body) return;
 
+    Magnifier.hide(true);
     body.innerHTML = `<div class="props-loading"><i class="fa-solid fa-spinner"></i><span>読み込み中...</span></div>`;
     overlay.classList.remove('hidden');
 
@@ -1951,6 +2111,7 @@ const OCR = (() => {
   //   Phase 1: 全ページに対してテキスト層を検査し、有意テキストは即時抽出
   //   Phase 2: 画像のみのページに対してのみ Tesseract OCR を実行
   async function _run(items) {
+    Magnifier.hide(true);
     _items   = items;
     _results = _items.map((item, i) => ({
       item,

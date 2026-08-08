@@ -2023,3 +2023,60 @@ input[type="checkbox"]:checked + .tg-track .tg-thumb { transform: translateX(14p
   line-height: 1.5;
 }
 #split-summary.warn { color: var(--c-warn); }
+
+/* =========================================================
+   HOVER MAGNIFIER — ホバー／クリックで拡大プレビュー
+   ========================================================= */
+#mag-popup {
+  position: fixed;
+  /* 分割モーダル(650)等の内部でも使うため全オーバーレイより最前面に。
+     他モーダルを開く際はJS側で明示的にhide()するため重なりの心配はない。 */
+  z-index: 950;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none; /* ポップアップ自体はマウス操作を奪わない */
+}
+#mag-popup.hidden { display: none; }
+
+#mag-inner {
+  background: #1b2438;
+  border-radius: 10px;
+  box-shadow: 0 20px 56px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.08);
+  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-width: 110px;
+  min-height: 110px;
+}
+#mag-canvas {
+  display: none;
+  max-width: min(340px, 46vw);
+  max-height: min(440px, 62vh);
+  border-radius: 4px;
+  box-shadow: 0 2px 14px rgba(0,0,0,.35);
+}
+#mag-ld {
+  padding: 30px 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255,255,255,.55);
+  font-size: 20px;
+}
+#mag-ld.hidden { display: none; }
+#mag-ld i { animation: spin 1s linear infinite; }
+
+#mag-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(15,20,30,.88);
+  padding: 3px 11px;
+  border-radius: 20px;
+  font-family: var(--font-mo);
+  box-shadow: 0 2px 8px rgba(0,0,0,.3);
+}
