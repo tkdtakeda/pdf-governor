@@ -113,6 +113,7 @@ function restoreState() {
   syncUI();
   updateStat();
   checkEmpty();
+  Viewer.refresh();
 }
 
 // ============================================================
@@ -1068,6 +1069,7 @@ const Viewer = (() => {
     g('vhd-rot-r').addEventListener('click', () => {
       if (_items[_idx]) rotatePage(_items[_idx].id, 90);
     });
+    g('vhd-del').addEventListener('click', deleteCurrent);
     g('vhd-props').addEventListener('click', () => {
       if (_items[_idx]) DocProps.open(_items[_idx].fileId);
     });
@@ -1308,12 +1310,59 @@ const Viewer = (() => {
     if (_currentTab === 'text') loadText(_items[_idx]);
   }
 
+  // ── 表示中ページの削除 ──────────────────────────────────
+  // 確認ダイアログは出さずに即削除し、「元に戻す」付きの通知を出す。
+  // 削除後は同じ位置に来る次のページを表示する（連続削除を想定）。
+  function deleteCurrent() {
+    const item = _items[_idx];
+    if (!_open || !item) return;
+    const pageNo = _idx + 1;
+    delPage(item.id);
+    const histAfterDelete = S.histIdx;
+    refresh();
+    Toast.show(`ページ ${pageNo} を削除しました（残り ${S.ws.length} ページ）`, {
+      icon: 'fa-trash-can',
+      action: {
+        label: '元に戻す',
+        icon: 'fa-rotate-left',
+        // 削除後に別の操作をしていたら、その操作を誤って戻さないよう何もしない
+        onClick: () => { if (S.histIdx === histAfterDelete) undo(); },
+      },
+    });
+  }
+
+  // ── ワークスペース変更の反映 ────────────────────────────
+  // 削除・元に戻す・やり直し後に S.ws とビューワーの表示を同期する。
+  //  - 元に戻すで復活したページがあれば、そのページを表示
+  //  - 表示中のページが残っていればそのまま
+  //  - 消えていれば同じ位置（＝次のページ）、末尾なら前のページ
+  //  - 0 ページになったらビューワーを閉じる
+  function refresh() {
+    if (!_open) return;
+    const prevIds = new Set(_items.map(w => w.id));
+    const prevIdx = _idx;
+    _items = [...S.ws];
+    if (!_items.length) { close(); return; }
+
+    let ni = _items.findIndex(w => !prevIds.has(w.id));
+    if (ni < 0) ni = _items.findIndex(w => w.id === _currentId);
+    if (ni < 0) ni = Math.min(prevIdx, _items.length - 1);
+
+    _idx       = ni;
+    _currentId = _items[ni].id;
+    updateHeader();
+    render(_items[_idx]);
+    if (_currentTab === 'text') loadText(_items[_idx]);
+  }
+
   return {
     buildDOM,
     open,
     close,
     navigate,
     rerender,
+    refresh,
+    deleteCurrent,
     get isOpen()     { return _open; },
     get currentId()  { return _currentId; },
   };
@@ -1856,6 +1905,13 @@ function initEvents() {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
 
     if (Viewer.isOpen) {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault(); undo(); return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y' || (e.shiftKey && (e.key === 'z' || e.key === 'Z')))) {
+        e.preventDefault(); redo(); return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); Viewer.deleteCurrent(); return; }
       if (e.key === 'ArrowLeft')  { e.preventDefault(); Viewer.navigate(-1); }
       if (e.key === 'ArrowRight') { e.preventDefault(); Viewer.navigate(1); }
       if (e.key === 'Escape')     { Viewer.close(); }

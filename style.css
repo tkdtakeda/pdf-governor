@@ -790,6 +790,7 @@ body {
 .vhd-btn.close:hover { background: var(--c-err-lt); color: var(--c-err); }
 .vhd-btn.ocr:hover   { background: #ede9fe; color: #7c3aed; }
 .vhd-btn.info:hover  { background: var(--c-acc-lt); color: var(--c-acc); }
+.vhd-btn.del:hover   { background: var(--c-err-lt); color: var(--c-err); }
 
 /* Viewer body — dark canvas area */
 #viewer-body {
@@ -2082,3 +2083,50 @@ input[type="checkbox"]:checked + .tg-track .tg-thumb { transform: translateX(14p
   font-family: var(--font-mo);
   box-shadow: 0 2px 8px rgba(0,0,0,.3);
 }
+
+/* =========================================================
+   TOAST — 操作結果の通知（元に戻す等のアクション付き）
+   ========================================================= */
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translate(-50%, 16px);
+  z-index: 1000;              /* ビューワー(500)や各モーダルより前面 */
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 10px 10px 16px;
+  background: var(--c-sb);
+  color: #fff;
+  border-radius: var(--r);
+  box-shadow: 0 8px 28px rgba(0,0,0,.28);
+  font-size: 13px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s ease, transform .2s ease;
+}
+#toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+#toast .toast-icon { color: #93c5fd; }
+#toast .toast-msg  { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#toast .toast-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255,255,255,.1);
+  color: #93c5fd;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--tr), color var(--tr);
+}
+#toast .toast-action:hover { background: rgba(255,255,255,.18); color: #fff; }
